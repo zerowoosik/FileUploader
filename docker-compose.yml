@@ -1,0 +1,11 @@
+services:
+  filebox:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATA_DIR: /data
+      MAX_UPLOAD_BYTES: 104857600
+    volumes:
+      - /home/ubuntu/html/data:/data
+    restart: unless-stopped
