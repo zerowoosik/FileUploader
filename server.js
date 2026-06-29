@@ -431,6 +431,10 @@ function renderHome(message) {
       white-space: nowrap;
     }
 
+    [hidden] {
+      display: none !important;
+    }
+
     button {
       width: 100%;
       min-height: 46px;
@@ -591,18 +595,107 @@ function renderHome(message) {
   </main>
   <script>
     (function () {
-      const form = document.getElementById("uploadForm");
-      const dropZone = document.getElementById("dropZone");
-      const fileInput = document.getElementById("fileInput");
-      const fileSummary = document.getElementById("fileSummary");
-      const selectedFiles = document.getElementById("selectedFiles");
-      const progressWrap = document.getElementById("progressWrap");
-      const progressBar = document.getElementById("progressBar");
-      const progressText = document.getElementById("progressText");
-      const uploadStatus = document.getElementById("uploadStatus");
-      const uploadButton = document.getElementById("uploadButton");
-      let files = [];
-      let dragDepth = 0;
+      var form = document.getElementById("uploadForm");
+      var dropZone = document.getElementById("dropZone");
+      var fileInput = document.getElementById("fileInput");
+      var fileSummary = document.getElementById("fileSummary");
+      var selectedFiles = document.getElementById("selectedFiles");
+      var progressWrap = document.getElementById("progressWrap");
+      var progressBar = document.getElementById("progressBar");
+      var progressText = document.getElementById("progressText");
+      var uploadStatus = document.getElementById("uploadStatus");
+      var uploadButton = document.getElementById("uploadButton");
+      var files = [];
+      var dragDepth = 0;
+
+      function hasClass(element, className) {
+        return new RegExp("(^|\\\\s)" + className + "(\\\\s|$)").test(element.className);
+      }
+
+      function addClass(element, className) {
+        if (!hasClass(element, className)) {
+          element.className = element.className ? element.className + " " + className : className;
+        }
+      }
+
+      function removeClass(element, className) {
+        element.className = element.className
+          .replace(new RegExp("(^|\\\\s)" + className + "(?=\\\\s|$)", "g"), " ")
+          .replace(/^\\s+|\\s+$/g, "")
+          .replace(/\\s+/g, " ");
+      }
+
+      function setHidden(element, hidden) {
+        element.style.display = hidden ? "none" : "";
+        element.hidden = hidden;
+      }
+
+      function toFileArray(fileList) {
+        var list = [];
+        var i;
+
+        if (!fileList) {
+          return list;
+        }
+
+        for (i = 0; i < fileList.length; i += 1) {
+          if (fileList[i] && fileList[i].name) {
+            list.push(fileList[i]);
+          }
+        }
+
+        return list;
+      }
+
+      function getResponseMessage(xhr) {
+        var response;
+
+        try {
+          response = JSON.parse(xhr.responseText || "{}");
+        } catch (error) {
+          response = {};
+        }
+
+        return response.message || "업로드가 완료되었습니다.";
+      }
+
+      function addEvent(element, eventName, handler) {
+        if (element.addEventListener) {
+          element.addEventListener(eventName, handler, false);
+          return;
+        }
+
+        if (element.attachEvent) {
+          element.attachEvent("on" + eventName, handler);
+          return;
+        }
+
+        element["on" + eventName] = handler;
+      }
+
+      function stopEvent(event) {
+        event = event || window.event;
+
+        if (event.preventDefault) {
+          event.preventDefault();
+        } else {
+          event.returnValue = false;
+        }
+
+        return event;
+      }
+
+      function handleUploadProgress(event) {
+        event = event || window.event;
+
+        if (!event.lengthComputable) {
+          addClass(progressWrap, "is-indeterminate");
+          progressText.textContent = "업로드 중";
+          return;
+        }
+
+        setProgress(Math.round((event.loaded / event.total) * 100));
+      }
 
       function formatBytes(bytes) {
         if (bytes < 1024) return bytes + " B";
@@ -611,106 +704,135 @@ function renderHome(message) {
       }
 
       function setProgress(percent) {
-        const value = Math.max(0, Math.min(100, percent));
-        progressWrap.classList.remove("is-indeterminate");
+        var value = Math.max(0, Math.min(100, percent));
+        removeClass(progressWrap, "is-indeterminate");
         progressWrap.setAttribute("aria-valuenow", String(value));
         progressBar.style.width = value + "%";
         progressText.textContent = value + "%";
       }
 
       function renderFiles() {
-        const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+        var totalBytes = 0;
+        var i;
+        var file;
+        var item;
+        var name;
+        var size;
+
+        for (i = 0; i < files.length; i += 1) {
+          totalBytes += files[i].size;
+        }
 
         selectedFiles.innerHTML = "";
-        selectedFiles.hidden = files.length === 0;
+        setHidden(selectedFiles, files.length === 0);
         fileSummary.textContent = files.length
           ? files.length + "개 · " + formatBytes(totalBytes)
           : "선택된 파일 없음";
 
-        files.forEach((file) => {
-          const item = document.createElement("li");
-          const name = document.createElement("strong");
-          const size = document.createElement("span");
+        for (i = 0; i < files.length; i += 1) {
+          file = files[i];
+          item = document.createElement("li");
+          name = document.createElement("strong");
+          size = document.createElement("span");
 
           name.textContent = file.name;
           size.textContent = formatBytes(file.size);
-          item.append(name, size);
+          item.appendChild(name);
+          item.appendChild(size);
           selectedFiles.appendChild(item);
-        });
+        }
       }
 
       function setFiles(nextFiles) {
-        files = Array.from(nextFiles || []).filter((file) => file && file.name);
+        files = toFileArray(nextFiles);
         uploadStatus.textContent = "";
-        progressWrap.hidden = true;
+        setHidden(progressWrap, true);
         setProgress(0);
         renderFiles();
       }
 
-      fileInput.addEventListener("change", () => {
+      setHidden(selectedFiles, true);
+      setHidden(progressWrap, true);
+
+      addEvent(fileInput, "change", function () {
         setFiles(fileInput.files);
       });
 
-      ["dragenter", "dragover"].forEach((eventName) => {
-        dropZone.addEventListener(eventName, (event) => {
-          event.preventDefault();
+      function addDragHandler(eventName) {
+        addEvent(dropZone, eventName, function (event) {
+          event = stopEvent(event);
           dragDepth += eventName === "dragenter" ? 1 : 0;
-          dropZone.classList.add("is-dragging");
+          addClass(dropZone, "is-dragging");
         });
-      });
+      }
 
-      dropZone.addEventListener("dragleave", (event) => {
-        event.preventDefault();
+      addDragHandler("dragenter");
+      addDragHandler("dragover");
+
+      addEvent(dropZone, "dragleave", function (event) {
+        stopEvent(event);
         dragDepth = Math.max(0, dragDepth - 1);
         if (dragDepth === 0) {
-          dropZone.classList.remove("is-dragging");
+          removeClass(dropZone, "is-dragging");
         }
       });
 
-      dropZone.addEventListener("drop", (event) => {
-        event.preventDefault();
+      addEvent(dropZone, "drop", function (event) {
+        event = stopEvent(event);
         dragDepth = 0;
-        dropZone.classList.remove("is-dragging");
+        removeClass(dropZone, "is-dragging");
 
-        if (event.dataTransfer && event.dataTransfer.files.length) {
+        if (event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files.length) {
           setFiles(event.dataTransfer.files);
         }
       });
 
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
+      if (!window.FormData || !window.XMLHttpRequest || typeof fileInput.files === "undefined") {
+        return;
+      }
+
+      addEvent(form, "submit", function (event) {
+        var formData;
+        var xhr;
+        var i;
+        var finished = false;
+
+        stopEvent(event);
 
         if (!files.length) {
           uploadStatus.textContent = "파일을 선택해주세요.";
           return;
         }
 
-        const formData = new FormData();
-        files.forEach((file) => formData.append("files", file, file.name));
+        formData = new FormData();
+        for (i = 0; i < files.length; i += 1) {
+          formData.append("files", files[i]);
+        }
 
-        const xhr = new XMLHttpRequest();
+        xhr = new XMLHttpRequest();
         xhr.open("POST", "/upload");
-        xhr.responseType = "json";
         xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
 
         uploadButton.disabled = true;
         uploadStatus.textContent = "업로드 중";
-        progressWrap.hidden = false;
+        setHidden(progressWrap, false);
         setProgress(0);
 
-        xhr.upload.addEventListener("progress", (event) => {
-          if (!event.lengthComputable) {
-            progressWrap.classList.add("is-indeterminate");
-            progressText.textContent = "업로드 중";
+        if (xhr.upload && xhr.upload.addEventListener) {
+          xhr.upload.addEventListener("progress", handleUploadProgress, false);
+        } else if (xhr.upload) {
+          xhr.upload.onprogress = handleUploadProgress;
+        }
+
+        xhr.onreadystatechange = function () {
+          var message;
+
+          if (xhr.readyState !== 4 || finished) {
             return;
           }
 
-          setProgress(Math.round((event.loaded / event.total) * 100));
-        });
-
-        xhr.addEventListener("load", () => {
-          const response = xhr.response || {};
-          const message = response.message || "업로드가 완료되었습니다.";
+          finished = true;
+          message = getResponseMessage(xhr);
 
           if (xhr.status >= 200 && xhr.status < 300) {
             setProgress(100);
@@ -720,12 +842,17 @@ function renderHome(message) {
 
           uploadStatus.textContent = message;
           uploadButton.disabled = false;
-        });
+        };
 
-        xhr.addEventListener("error", () => {
+        xhr.onerror = function () {
+          if (finished) {
+            return;
+          }
+
+          finished = true;
           uploadStatus.textContent = "업로드 중 오류가 발생했습니다.";
           uploadButton.disabled = false;
-        });
+        };
 
         xhr.send(formData);
       });
